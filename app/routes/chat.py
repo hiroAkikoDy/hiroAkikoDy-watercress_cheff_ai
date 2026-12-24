@@ -147,7 +147,12 @@ def chat_stream():
         messages.append({"role": "user", "content": user_message})
 
         _t0, _t1 = rag.get_tool_maps()
-        tool_type = classify(user_message, _t0, _t1)
+        if session.get("dialog_turn", 0) > 0:
+            # 問診中（TYPE_3 の2往復目以降）の入力は「質問への答え」なので、Tool Selector に回さない。
+            # 以前は「和食」と答えると TYPE_1（和食の料理一覧）に分類され、問診が途中で切れていた（バグ⑪）
+            tool_type = "TYPE_3"
+        else:
+            tool_type = classify(user_message, _t0, _t1)
         logger.info("Tool Selector: %s ← 「%s」", tool_type, user_message[:20])
 
         if tool_type == "TYPE_0":
@@ -178,6 +183,11 @@ def chat_stream():
         dialog_conditions = session.get("dialog_conditions", {})
         dialog_turn = session.get("dialog_turn", 0)
 
+        if dialog_turn == 0:
+            # 1往復目の入力＝お客さんの最初の質問。検索とレポートの一番の手がかりなので保存する（バグ②）
+            session["original_question"] = user_message
+        original_question = session.get("original_question")
+
         current_key = get_current_question_key(dialog_conditions)
         if current_key and dialog_turn > 0:
             dialog_conditions[current_key] = extract_condition(
@@ -200,10 +210,16 @@ def chat_stream():
 
             return Response(generate_question(), mimetype="text/event-stream", headers=SSE_HEADERS)
 
-        rag_query = build_rag_query(dialog_conditions)
+        rag_query = build_rag_query(dialog_conditions, original_question)
         logger.info("TYPE_3 RAG検索クエリ: %s", rag_query)
 
-        session["dialog_conditions"] = dialog_conditions
+        # レポートの材料に最初の質問を入れる（ペルソナのプロンプトへの反映は T7）
+        if original_question:
+            dialog_conditions["original_question"] = original_question
+
+        # 問診を終えたので、次の相談に前の条件や質問が混ざらないよう session から消す
+        session.pop("dialog_conditions", None)
+        session.pop("original_question", None)
         session["dialog_turn"] = 0
         session.modified = True
 
