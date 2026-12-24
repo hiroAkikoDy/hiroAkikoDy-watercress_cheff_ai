@@ -18,9 +18,9 @@ from app.snapshot import (
     SnapshotRetriever,
     char_bigrams,
     encode_vector,
+    fuse_scores,
     keyword_scores,
     load_snapshot_dict,
-    rrf_fuse,
 )
 
 MODEL = "test-embedding-model"
@@ -156,13 +156,47 @@ def test_embedding_failure_falls_back_to_keyword_search():
     assert docs[0].metadata["id"] == "dish-0001"
 
 
-def test_rrf_prefers_documents_ranked_high_in_both_lists():
-    """9. RRF：両方の順位で上位の料理が、片方だけ1位の料理より上に来る"""
-    vector_ranking = ["A", "B", "C"]
-    keyword_ranking = ["C", "A", "B"]
-    fused = rrf_fuse([vector_ranking, keyword_ranking], k=60)
-    assert fused[0] == "A"  # 1位と2位
-    assert set(fused) == {"A", "B", "C"}
+def test_fusion_uses_max_of_normalized_scores():
+    """
+    9. 合成：ベクトルとキーワードの点数をそれぞれ最大値で割り、大きいほうを採る
+    （旧 Neo4jVector のハイブリッド検索と同じ方式：design.md 変更履歴 2026-12-24）
+    """
+    vector = [0.9, 0.6, 0.3]     # 最大0.9で割る → 1.0, 0.67, 0.33
+    keyword = [0.0, 0.1, 0.5]    # 最大0.5で割る → 0.0, 0.2, 1.0
+    fused = fuse_scores(vector, keyword)
+    assert fused[0] == 1.0 and fused[2] == 1.0          # どちらかで1位なら最高点
+    assert abs(fused[1] - 0.6 / 0.9) < 1e-9
+    # キーワードの結果が無いとき（全部0）はベクトルだけで決まる
+    assert fuse_scores([0.9, 0.3], [0.0, 0.0]) == [1.0, 0.3 / 0.9]
+    # ベクトルが使えないとき（空）はキーワードだけで決まる
+    assert fuse_scores([], [0.0, 0.5]) == [0.0, 1.0]
+
+
+def test_common_bigrams_carry_no_weight():
+    """
+    9b. IDF：すべての料理に含まれる語（「クレソン」）は、キーワード点数に効かない。
+    実データでは190件中187件が「クレソン」を含み、これが雑音になっていた（T4で判明）。
+    """
+    data = load_snapshot_dict(_snapshot_dict(_three_chunks()), expected_model=MODEL, min_chunks=3)
+    assert keyword_scores("クレソン", data) == [0.0, 0.0, 0.0]
+
+
+def test_keyword_only_match_reaches_top_k():
+    """
+    9c. ベクトルでは下位でも、キーワードで強く一致する料理は上位k件に入る。
+    実データで「すき焼き」の料理がベクトル46位のために出てこなかった問題の再発防止（T4で判明）。
+    """
+    chunks = [
+        _chunk("dish-0001", "クレソンのピザ（イタリア）チーズと焼く", [1.0, 0.0, 0.0]),
+        _chunk("dish-0002", "クレソンのパスタ（イタリア）にんにくで炒める", [0.95, 0.05, 0.0]),
+        _chunk("dish-0003", "クレソンのキッシュ（フランス）卵で焼く", [0.9, 0.1, 0.0]),
+        _chunk("dish-0004", "クレソンのすき焼き（日本）割り下で煮る", [0.0, 0.0, 1.0]),
+    ]
+    data = load_snapshot_dict(_snapshot_dict(chunks), expected_model=MODEL, min_chunks=4)
+    # 質問のベクトルはピザ側に寄っている（ベクトルだけなら すき焼き は最下位）
+    retriever = SnapshotRetriever(data=data, embedder=QueryEmbedder(FixedEmbedder([1.0, 0.0, 0.0])), k=3)
+    ids = [d.metadata["id"] for d in retriever.invoke("すき焼きで余ったクレソンどうしよう")]
+    assert "dish-0004" in ids
 
 
 # ---------------------------------------------------------------------------

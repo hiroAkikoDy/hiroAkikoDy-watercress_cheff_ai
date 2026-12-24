@@ -10,8 +10,15 @@ Aura のDBが削除されて本番が止まった（2026-12 インシデント�
   - SnapshotData      … 読み込んで検証済みの料理一覧・ベクトル・辞書
   - get_snapshot()    … プロセスで1回だけ読み込む入口（スレッドロック付き）
   - QueryEmbedder     … 質問文をベクトルにする。失敗したら None を返して検索を止めない
-  - SnapshotRetriever … LangChain の BaseRetriever。ベクトル検索とキーワード検索を
-                        RRF（順位融合）で合成して上位 k 件を返す
+  - SnapshotRetriever … LangChain の BaseRetriever。ベクトル検索とキーワード検索の点数を
+                        それぞれ最大値で正規化し、大きいほうを採って上位 k 件を返す
+                        （旧 Neo4jVector のハイブリッド検索と同じ合成方法）
+
+合成方法の経緯（design.md 変更履歴 2026-12-24）：
+  当初は RRF（順位融合）を使ったが、実データで「すき焼き」の料理がベクトル46位のため
+  キーワードで上位でも出てこなかった。旧 Neo4jVector は「正規化スコアの最大値」で合成して
+  おり、キーワードだけで強く一致する料理も上位に残る。判例（WORK_REPORT_20260503_1643）に
+  合わせてこちらに戻した。
 
 なぜ numpy を使わないか：
   190件 × 1536次元の内積は約29万回の掛け算で、標準ライブラリだけでも数十ミリ秒で終わる。
@@ -20,6 +27,7 @@ Aura のDBが削除されて本番が止まった（2026-12 インシデント�
 import base64
 import json
 import logging
+import math
 import operator
 import os
 import sys
@@ -42,7 +50,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SNAPSHOT_PATH = REPO_ROOT / "data" / "snapshot.json"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 DEFAULT_MIN_CHUNKS = 190
-RRF_K = 60  # RRF の定数（定番の値）
 
 
 class SnapshotError(Exception):
@@ -115,6 +122,8 @@ class SnapshotData:
     chunks: list[SnapshotChunk]
     dictionary: dict
     created_at: str = ""
+    # 2-gram ごとの IDF（その2-gramを含む料理が少ないほど大きい）。読み込み時に1回だけ計算する
+    idf: dict = field(default_factory=dict)
 
     @property
     def type0_map(self) -> dict:
@@ -179,7 +188,21 @@ def load_snapshot_dict(raw: dict, expected_model: str, min_chunks: int = DEFAULT
         chunks=chunks,
         dictionary=dictionary,
         created_at=raw.get("created_at", ""),
+        idf=_compute_idf(chunks),
     )
+
+
+def _compute_idf(chunks: list[SnapshotChunk]) -> dict:
+    """
+    IDF = log((料理の数 + 1) / (その2-gramを含む料理の数 + 1))
+    全部の料理に含まれる2-gram（「クレソン」の クレ・レソ・ソン など）は 0 になり、点数に効かない。
+    """
+    total = len(chunks)
+    document_frequency: dict = {}
+    for chunk in chunks:
+        for gram in chunk.bigrams:
+            document_frequency[gram] = document_frequency.get(gram, 0) + 1
+    return {gram: math.log((total + 1) / (df + 1)) for gram, df in document_frequency.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -275,23 +298,39 @@ def vector_scores(query_vector: list[float], data: SnapshotData) -> list[float]:
 
 
 def keyword_scores(query: str, data: SnapshotData) -> list[float]:
-    """各料理のキーワード点数＝質問の2-gramのうち料理の本文に含まれる割合（0〜1）"""
+    """
+    各料理のキーワード点数（0〜1）＝ 料理の本文に含まれる質問の2-gramの IDF の合計 ÷ 質問の2-gramの IDF の合計。
+    どの料理にもある語（「クレソン」）は IDF が 0 なので点数に効かず、
+    「すき焼き」のように少数の料理にしかない語が強く効く。
+    """
     query_grams = char_bigrams(query)
-    if not query_grams:
+    weights = {gram: data.idf.get(gram, 0.0) for gram in query_grams}
+    total = sum(weights.values())
+    if total == 0:
         return [0.0 for _ in data.chunks]
-    return [len(query_grams & chunk.bigrams) / len(query_grams) for chunk in data.chunks]
+    return [sum(w for gram, w in weights.items() if gram in chunk.bigrams) / total
+            for chunk in data.chunks]
 
 
-def rrf_fuse(rankings: list[list], k: int = RRF_K) -> list:
+def _scale_by_max(scores: list[float]) -> list[float]:
+    """最大値で割って 0〜1 にそろえる（最大値が0以下なら全部0）"""
+    if not scores:
+        return []
+    top = max(scores)
+    if top <= 0:
+        return [0.0 for _ in scores]
+    return [max(s, 0.0) / top for s in scores]
+
+
+def fuse_scores(vector: list[float], keyword: list[float]) -> list[float]:
     """
-    RRF（Reciprocal Rank Fusion）：score(d) = Σ 1 / (k + 順位)
-    ベクトルとキーワードで点数の尺度が違っても、順位だけで公平に合成できる。
+    ハイブリッドの点数＝ max(ベクトル点数 ÷ その最大値, キーワード点数 ÷ その最大値)。
+    旧 Neo4jVector の hybrid 検索と同じ考え方で、どちらか一方で1位なら最高点になる。
+    ベクトルが使えないとき（空のリスト）は、キーワードだけで決まる。
     """
-    scores: dict = {}
-    for ranking in rankings:
-        for rank, item in enumerate(ranking, start=1):
-            scores[item] = scores.get(item, 0.0) + 1.0 / (k + rank)
-    return sorted(scores, key=lambda item: scores[item], reverse=True)
+    scaled_keyword = _scale_by_max(keyword)
+    scaled_vector = _scale_by_max(vector) if vector else [0.0 for _ in keyword]
+    return [max(v, k) for v, k in zip(scaled_vector, scaled_keyword)]
 
 
 class SnapshotRetriever(BaseRetriever):
@@ -310,24 +349,20 @@ class SnapshotRetriever(BaseRetriever):
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun | None = None
     ) -> list[Document]:
         data: SnapshotData = self.data
-        rankings = []
 
+        # ベクトル（失敗したら空のまま＝キーワードだけで続ける：G4.2）
         query_vector = self.embedder.embed(query)
-        if query_vector is not None:
-            v_scores = vector_scores(query_vector, data)
-            if v_scores:
-                rankings.append(sorted(range(len(v_scores)), key=lambda i: v_scores[i], reverse=True))
+        v_scores = vector_scores(query_vector, data) if query_vector is not None else []
 
+        # キーワード（IDF で重みづけした文字2-gram）
         k_scores = keyword_scores(query, data)
-        keyword_ranking = [i for i in sorted(range(len(k_scores)), key=lambda i: k_scores[i], reverse=True)
-                           if k_scores[i] > 0]
-        if keyword_ranking:
-            rankings.append(keyword_ranking)
 
-        if not rankings:
-            return []
+        fused = fuse_scores(v_scores, k_scores)
+        if not any(score > 0 for score in fused):
+            return []  # どちらの方法でも手がかりが無い
 
-        top = rrf_fuse(rankings)[: self.k]
+        # 点数の高い順。同点なら料理の並び順（id順）で安定させる
+        top = sorted(range(len(fused)), key=lambda i: (-fused[i], i))[: self.k]
         documents = []
         for i in top:
             chunk = data.chunks[i]
