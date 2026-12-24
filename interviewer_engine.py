@@ -5,13 +5,27 @@ Phase 4b インタビュアーエンジン（INV_17）
 """
 
 import os
+import threading
+
 from openai import OpenAI
 
-persona_client = OpenAI(
-    api_key=os.getenv("OPENAI_API_KEY"),
-    timeout=30,
-)
+# OpenAI のクライアントは初めて使うときに作る（T7）。
+# 以前は import した瞬間に作っていたため、APIキーが無い環境（テストなど）では import だけで失敗していた。
+_client = None
+_client_lock = threading.Lock()
 
+
+def _get_client() -> OpenAI:
+    global _client
+    if _client is None:
+        with _client_lock:
+            if _client is None:
+                _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), timeout=30)
+    return _client
+
+
+# 質問の順番には意味がある：アレルギーを必ず1問目にする（INV_17）。
+# レポート生成はアレルギーの回答を締切まで待つので、最初に聞かないと待ち時間が無駄になる（design.md §3）。
 INTERVIEW_QUESTIONS = [
     {
         "id": "allergy",
@@ -41,6 +55,20 @@ def get_next_interview_question(interview_conditions: dict) -> dict | None:
     return None
 
 
+# 「アレルギーは無い」という意味の答え。これらは食材の制約にしない
+NO_ALLERGY_ANSWERS = {"なし", "無し", "ない", "無い", "特になし", "特に無し", "ありません", "大丈夫", "none", "no"}
+
+
+def parse_allergy(answer: str | None) -> str | None:
+    """アレルギーの答えを、レポートの制約（使わない食材）に変える。「なし」や空欄なら None"""
+    if not answer:
+        return None
+    text = answer.strip().rstrip("。！!")
+    if not text or text.lower() in NO_ALLERGY_ANSWERS:
+        return None
+    return text
+
+
 def build_enhanced_conditions(
     base_conditions: dict,
     interview_conditions: dict
@@ -51,6 +79,12 @@ def build_enhanced_conditions(
     """
     enhanced = base_conditions.copy()
     enhanced.update(interview_conditions)
+    # アレルギーは「なし」なら消し、それ以外は使わない食材として残す
+    allergy = parse_allergy(interview_conditions.get("allergy"))
+    if allergy:
+        enhanced["allergy"] = allergy
+    else:
+        enhanced.pop("allergy", None)
     return enhanced
 
 
@@ -67,7 +101,7 @@ def generate_interviewer_response(
     if asked_count >= 2:
         return "ありがとうございます🌿レポートの準備ができたらお知らせします！"
 
-    response = persona_client.chat.completions.create(
+    response = _get_client().chat.completions.create(
         model="gpt-4o-mini",
         messages=[{
             "role": "system",

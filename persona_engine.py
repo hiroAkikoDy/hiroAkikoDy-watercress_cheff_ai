@@ -5,14 +5,25 @@ Phase 4 マルチペルソナエンジン（INV_13）
 """
 
 import os
+import threading
 import time
+
 from openai import OpenAI
 
-persona_client = OpenAI(
-    api_key=os.getenv("OPENAI_API_KEY"),
-    timeout=120,
-)
 PERSONA_MODEL = "gpt-4o-mini"
+
+# OpenAI のクライアントは初めて使うときに作る（T7。import しただけでは作らない）
+_client = None
+_client_lock = threading.Lock()
+
+
+def _get_client() -> OpenAI:
+    global _client
+    if _client is None:
+        with _client_lock:
+            if _client is None:
+                _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), timeout=120)
+    return _client
 
 PERSONAS = [
     {
@@ -41,7 +52,7 @@ def generate_persona_stream(persona: dict, context: str):
     max_retries = 3
     for attempt in range(max_retries):
         try:
-            stream = persona_client.chat.completions.create(
+            stream = _get_client().chat.completions.create(
                 model=PERSONA_MODEL,
                 messages=[
                     {"role": "system", "content": persona["system"]},
@@ -69,37 +80,58 @@ def generate_persona_stream(persona: dict, context: str):
                 print(f"ペルソナ生成失敗: {persona['id']} - 最大リトライ到達")
 
 
-def generate_multi_persona_report(rag_context: str, conditions: dict):
+def build_persona_context(rag_context: str, conditions: dict) -> str:
     """
-    INV_13: Chef→Nutritionistの順でストリーミング出力する
-    各ペルソナの発言をSSE形式で逐次yieldする
+    ペルソナ（シェフ・栄養士）に渡す文脈を作る。両方に同じ文脈が渡る。
+
+    T7 で追加した項目：
+    - お客さんの質問（T6 の original_question）：「すき焼きで余った」などの一番の手がかり
+    - 使わない食材（アレルギー）：締切までに答えがあったときだけ入る（バグ③）
+    - 調理時間（インタビューの2問目）
     """
+    lines = []
+    if conditions.get("original_question"):
+        lines.append(f"お客さんの質問：{conditions['original_question']}")
+
     condition_text = ""
     if conditions.get("person_count"):
-        condition_text += f"人数：{conditions['person_count']}人分。"
+        # 答えは「2人」の形が多いので、そのまま「人分」を付けると「2人人分」になっていた（T7で修正）
+        count = str(conditions["person_count"]).strip().removesuffix("人分").removesuffix("人")
+        condition_text += f"人数：{count}人分。"
     if conditions.get("genre"):
         condition_text += f"ジャンル：{conditions['genre']}。"
     if conditions.get("usage"):
         condition_text += f"用途：{conditions['usage']}。"
+    if conditions.get("cooking_time"):
+        condition_text += f"調理時間：{conditions['cooking_time']}。"
+    lines.append(f"ユーザーの条件：{condition_text}")
 
-    context = f"""
-ユーザーの条件：{condition_text}
+    if conditions.get("allergy"):
+        lines.append(f"【必ず守ること】次の食材は使わないこと：{conditions['allergy']}")
+
+    return "\n".join(lines) + f"""
 
 クレソン料理データベースの参考情報：
 {rag_context}
 """
 
+
+def generate_multi_persona_report(rag_context: str, conditions: dict):
+    """
+    INV_13: Chef→Nutritionistの順でストリーミング出力する
+    各ペルソナの発言をSSE形式で逐次yieldする
+    """
+    context = build_persona_context(rag_context, conditions)
+
     # レポート作成中メッセージを最初に送信
     yield "data: 🌿 **レポートを作成中です...少々お待ちください**\n\n"
     yield "data: \n\n"
-    time.sleep(1)
 
-    for i, persona in enumerate(PERSONAS):
+    for persona in PERSONAS:
         header = f"\n\n**{persona['name']}**\n"
         yield f"data: {header}\n\n"
 
+        # 以前はペルソナの間に time.sleep(1)・time.sleep(5) を入れていたが、
+        # レポートは裏のスレッドでまとめて作るので待つ意味が無く、INV_16（90秒）を圧迫するだけだった（T7で削除）
         for token in generate_persona_stream(persona, context):
             yield f"data: {token}\n\n"
-
-        if i < len(PERSONAS) - 1:
-            time.sleep(5)
