@@ -32,12 +32,17 @@ def extract_condition(question_key: str, user_answer: str) -> str:
     return user_answer.strip()
 
 
-def build_rag_query(conditions: dict) -> str:
+def build_rag_query(conditions: dict, original_question: Optional[str] = None) -> str:
     """
     収集した条件からRAG検索クエリを構築する。
     条件が不足していても強制的にクエリを生成する（INV_12）。
+
+    original_question（TYPE_3 の1往復目＝お客さんの最初の質問）があれば先頭に置く。
+    「すき焼きで余った」のような一番具体的な手がかりを検索に届けるため（バグ② / T6）。
     """
     parts = []
+    if original_question:
+        parts.append(original_question)
     if conditions.get("genre"):
         parts.append(conditions["genre"])
     if conditions.get("usage"):
