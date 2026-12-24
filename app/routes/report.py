@@ -5,6 +5,7 @@ import uuid
 from flask import Blueprint, jsonify, request, session
 
 from app.cache import report_cache
+from app.errors import user_error
 from persona_engine import generate_multi_persona_report
 
 logger = logging.getLogger(__name__)
@@ -36,9 +37,10 @@ def start_report():
             report = "".join(full_text).strip()
             report_cache.set(sid, {"status": "done", "report": report})
             logger.info("レポート生成完了: session_id=%s...", sid[:8])
-        except Exception as e:
-            report_cache.set(sid, {"status": "failed", "report": str(e)})
-            logger.error("レポート生成失敗: %s", e)
+        except Exception:
+            # 例外の詳細はログにだけ残し、画面には決まった文を出す（バグ⑦）
+            report_cache.set(sid, {"status": "failed", "report": user_error("report_failed")})
+            logger.exception("レポート生成失敗: session_id=%s...", sid[:8])
 
     thread = threading.Thread(target=generate_in_background, daemon=True)
     thread.start()

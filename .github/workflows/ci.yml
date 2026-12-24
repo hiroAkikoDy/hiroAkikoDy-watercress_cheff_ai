@@ -30,7 +30,7 @@ jobs:
         run: ruff check .
 
       - name: Security check with bandit
-        run: bandit -r app.py app/ tool_selector.py dialog_engine.py persona_engine.py interviewer_engine.py -ll
+        run: bandit -r app/ wsgi.py tool_selector.py dialog_engine.py persona_engine.py interviewer_engine.py -ll
         continue-on-error: true
 
       - name: Audit dependencies

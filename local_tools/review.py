@@ -15,7 +15,8 @@ from flask import Blueprint, jsonify, render_template
 from flask_httpauth import HTTPBasicAuth
 from werkzeug.security import check_password_hash, generate_password_hash
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+# local_tools/ から1つ上（リポジトリ直下）を import の検索先に入れる（agents/ を読むため）
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from agents.base import DB_NAME, get_driver
 

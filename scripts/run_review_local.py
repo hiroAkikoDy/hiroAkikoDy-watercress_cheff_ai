@@ -16,7 +16,7 @@ load_dotenv()
 
 # sys.path 設定と .env 読み込みの後に読む必要があるため E402 を許可する
 from app import create_app  # noqa: E402
-from app.routes.review import bp  # noqa: E402
+from local_tools.review import bp  # noqa: E402  # T5で app/routes/ から移動（本番には登録しない）
 
 app = create_app()
 app.register_blueprint(bp)

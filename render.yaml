@@ -9,12 +9,6 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
-      - key: NEO4J_URI
-        sync: false
-      - key: NEO4J_USERNAME
-        sync: false
-      - key: NEO4J_PASSWORD
-        sync: false
       - key: ZAI_API_KEY
         sync: false
       - key: OPENAI_API_KEY
