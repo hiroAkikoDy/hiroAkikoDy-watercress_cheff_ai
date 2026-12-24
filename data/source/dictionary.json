@@ -1,0 +1,43 @@
+{
+  "type0": [
+    {
+      "pattern_id": "greeting",
+      "keywords": ["こんにちは", "こんばんは", "はじめまして", "よろしく", "おはよう"],
+      "response": "こんにちは！ナナカファームのクレソン料理AIです🌿クレソンの使い方についてお気軽にどうぞ！"
+    },
+    {
+      "pattern_id": "thanks",
+      "keywords": ["ありがとう", "ありがとうございます", "助かりました", "参考になりました"],
+      "response": "お役に立てて嬉しいです🌿また気軽に聞いてくださいね！"
+    },
+    {
+      "pattern_id": "storage",
+      "keywords": ["保存", "日持ち", "冷凍", "鮮度", "保管"],
+      "response": "クレソンは湿らせたキッチンペーパーで包み冷蔵庫の野菜室で保存すると3〜5日持ちます🌿"
+    },
+    {
+      "pattern_id": "nutrition",
+      "keywords": ["栄養", "カロリー", "ビタミン", "ミネラル", "健康"],
+      "response": "クレソンはビタミンC・K・カルシウムが豊富で鉄分も含まれます。特に抗酸化作用が高い野菜です🌿"
+    }
+  ],
+  "type1": [
+    {"pattern_id": "region_kumamoto", "node_type": "Region", "param": "熊本", "keywords": ["熊本"]},
+    {"pattern_id": "region_tokyo", "node_type": "Region", "param": "東京", "keywords": ["東京", "ねぎま"]},
+    {"pattern_id": "region_vietnam", "node_type": "Region", "param": "ベトナム", "keywords": ["ベトナム", "ベトナム風"]},
+    {"pattern_id": "region_korea", "node_type": "Region", "param": "韓国", "keywords": ["韓国", "キムチ"]},
+    {"pattern_id": "region_france", "node_type": "Region", "param": "フランス", "keywords": ["フランス", "フレンチ"]},
+    {"pattern_id": "region_india", "node_type": "Region", "param": "南インド", "keywords": ["インド", "南インド", "カレー"]},
+    {"pattern_id": "season_spring", "node_type": "season", "param": "春", "keywords": ["春", "春向け"]},
+    {"pattern_id": "season_summer", "node_type": "season", "param": "夏", "keywords": ["夏", "夏向け"]},
+    {"pattern_id": "season_autumn", "node_type": "season", "param": "秋", "keywords": ["秋", "秋向け"]},
+    {"pattern_id": "season_winter", "node_type": "season", "param": "冬", "keywords": ["冬", "冬向け"]},
+    {"pattern_id": "season_year", "node_type": "season", "param": "通年", "keywords": ["通年", "年中"]},
+    {"pattern_id": "use_nabe", "node_type": "use_case", "param": "鍋料理", "keywords": ["鍋", "鍋料理", "すき焼き"]},
+    {"pattern_id": "use_salad", "node_type": "use_case", "param": "サラダ", "keywords": ["サラダ"]},
+    {"pattern_id": "use_soup", "node_type": "use_case", "param": "スープ", "keywords": ["スープ", "汁物"]},
+    {"pattern_id": "use_izakaya", "node_type": "use_case", "param": "居酒屋前菜", "keywords": ["居酒屋", "おつまみ", "前菜"]},
+    {"pattern_id": "use_washoku", "node_type": "use_case", "param": "和食", "keywords": ["和食", "和風", "和え物"]},
+    {"pattern_id": "use_omotenashi", "node_type": "use_case", "param": "おもてなし", "keywords": ["おもてなし", "パーティー"]}
+  ]
+}
