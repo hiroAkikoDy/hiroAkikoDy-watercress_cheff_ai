@@ -4,7 +4,7 @@
 
 [![Python](https://img.shields.io/badge/Python-3.11-blue)](https://python.org)
 [![Flask](https://img.shields.io/badge/Flask-3.1.0-green)](https://flask.palletsprojects.com)
-[![LangChain](https://img.shields.io/badge/LangChain-Neo4j-orange)](https://python.langchain.com)
+[![LangChain](https://img.shields.io/badge/LangChain-RAG-orange)](https://python.langchain.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **デモ：** https://hiroakikody-watercress-cheff-ai.onrender.com
@@ -19,8 +19,12 @@
 「クレソンを買ってきたけど今夜どう使おう」
 「すき焼きで余ったクレソンどうしよう」
 
-そんな疑問に、世界19ジャンル190品超のクレソン料理データベースから
-Neo4j Graph RAGが最適なレシピを提案します。
+そんな疑問に、世界19ジャンル190品超のクレソン料理データから
+RAG（検索拡張生成）が最適なレシピを提案します。
+
+> 2026-12-24：Neo4j Aura Free のデータベース削除をきっかけに、本番は外部DBを使わない
+> 「スナップショットRAG」（料理データ・ベクトル・辞書を1ファイルに同梱）に移行しました。
+> 経緯は [docs/incident_20261221_aura_deleted/](docs/incident_20261221_aura_deleted/) と [specs/](specs/) を参照。
 
 ---
 
@@ -36,9 +40,10 @@ Neo4j Graph RAGが最適なレシピを提案します。
 
 ## 特徴
 
-- **Graph RAG**：Neo4j Aura + LangChain Hybrid Search（ベクトル＋キーワード）
+- **スナップショットRAG**：同梱データ（data/snapshot.json）でハイブリッド検索（ベクトル＋キーワード）。外部DBなし
 - **ストリーミング応答**：回答が生成されるたびにリアルタイム表示
-- **出典表示**：Neo4jのデータに基づいた根拠ある回答
+- **出典表示**：同梱の料理データに基づいた根拠ある回答
+- **アレルギー反映**：レポート作成中のインタビューで聞いた食材を、レポートで使わない
 - **BtoC設計**：家庭料理レベルでわかりやすい説明
 - **スマートフォン対応**：直売会でその場で使えるUI
 
@@ -51,26 +56,29 @@ flowchart TB
     U[ユーザーの質問] --> F[Flask /chat_stream]
     F --> TS[Tool Selector]
     TS -->|TYPE_0 挨拶| R0[定型応答を返却]
-    TS -->|TYPE_1 キーワード| R1[Neo4j Cypher検索]
+    TS -->|TYPE_1 キーワード| R1[料理データを地域・季節・用途で絞り込み]
+    R1 -->|1件以上| L1[料理の一覧を返却]
+    R1 -->|0件| D
     TS -->|TYPE_3 対話| D[対話エンジン]
     D -->|条件収集中| Q[追加質問]
     D -->|条件完了| RAG[Hybrid Search]
-    R1 --> LLM[Z.ai GLM-4.7-Flash]
-    RAG --> LLM
-    LLM --> STR[ストリーミングレスポンス]
     RAG -->|レポート生成| RP[非同期レポート]
-    RP --> IV[インタビュアーAI]
+    IV[インタビュアーAI<br/>アレルギーを最大30秒待つ] --> RP
     RP --> DONE[レポート完成]
+    FB[Flask /chat<br/>フォールバック] --> RAG
+    RAG --> LLM[Z.ai GLM-4.7-Flash]
+    LLM --> STR[回答]
 
-    subgraph Neo4j Aura Free
+    subgraph スナップショット（data/snapshot.json・起動時に1回だけ読み込み）
         HS[Hybrid Search]
         VS[ベクトル検索<br/>OpenAI Embeddings]
-        KS[キーワード検索<br/>全文インデックス]
+        KS[キーワード検索<br/>文字2-gram・IDF]
         HS --- VS
         HS --- KS
     end
 
     RAG --> HS
+    R1 --> HS
 ```
 
 ---
@@ -81,10 +89,11 @@ flowchart TB
 |---|---|
 | Webフレームワーク | Flask 3.1.0 + Gunicorn 23.0.0 |
 | LLM | Z.ai GLM-4.7-Flash |
-| RAGフレームワーク | LangChain Neo4j |
-| ベクトルDB | Neo4j Aura Free |
+| RAGフレームワーク | LangChain（BaseRetriever互換の SnapshotRetriever） |
+| データ | data/snapshot.json（リポジトリに同梱。外部DBなし） |
 | Embedding | OpenAI text-embedding-3-small |
-| デプロイ | Render Free Plan（15分アクセスなしでスリープ） |
+| ペルソナ・インタビュアー | OpenAI gpt-4o-mini |
+| デプロイ | Render（render.yaml は plan: free） |
 | コーディングエージェント | Kilo Code × Z.ai BYOK |
 
 ---
@@ -94,7 +103,6 @@ flowchart TB
 ### 前提条件
 
 - Python 3.11+
-- Neo4j Aura Freeアカウント（[無料登録](https://neo4j.com/cloud/aura-free/)）
 - Z.ai APIキー（[Z.ai](https://z.ai)）
 - OpenAI APIキー（Embedding + ペルソナ生成・$5チャージで数年分）
 
@@ -120,9 +128,6 @@ pip install -r requirements.txt
 
 ```env
 ZAI_API_KEY=あなたのZ.aiAPIキー
-NEO4J_URI=neo4j+s://xxxxxxxx.databases.neo4j.io
-NEO4J_USERNAME=xxxxxxxx
-NEO4J_PASSWORD=あなたのNeo4jパスワード
 OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxx
 SECRET_KEY=任意のランダム文字列
 ```
@@ -134,9 +139,6 @@ SECRET_KEY=任意のランダム文字列
 | 変数名 | 必須 | デフォルト | 用途 |
 |---|---|---|---|
 | `ZAI_API_KEY` | ✅ | - | Z.ai GLM-4.7-Flash APIキー |
-| `NEO4J_URI` | ✅ | - | Neo4j Aura接続URI |
-| `NEO4J_USERNAME` | ✅ | - | Neo4jユーザー名（Aura FreeではDB名と同じ） |
-| `NEO4J_PASSWORD` | ✅ | - | Neo4jパスワード |
 | `OPENAI_API_KEY` | ✅ | - | OpenAI APIキー（Embedding + ペルソナ生成） |
 | `SECRET_KEY` | ✅ | - | Flask セッション暗号化キー |
 | `LLM_TIMEOUT` | 任意 | `120` | LLM API タイムアウト（秒） |
@@ -144,33 +146,53 @@ SECRET_KEY=任意のランダム文字列
 | `LLM_MAX_RETRIES` | 任意 | `4` | LLM リトライ回数 |
 | `LLM_MODEL` | 任意 | `GLM-4.7-Flash` | LLM モデル名 |
 | `RETRIEVER_K` | 任意 | `3` | RAG 検索件数 |
-| `PORT` | 任意 | `5000` | ローカル起動ポート |
-
-### Neo4jデータの投入
-
-```bash
-cd langchain_study
-python notion_to_neo4j.py   # Notionからデータ取得
-python langchain_neo4j_setup.py  # Neo4jに190品を投入
-```
-
-### 自己進化グラフのスキーマ初期化（初回のみ）
-
-```bash
-python scripts/run_cypher.py scripts/init_evolution_schema.cypher
-```
-
-確認：
-```bash
-python scripts/verify_evolution_schema.py
-```
+| `SNAPSHOT_PATH` | 任意 | `data/snapshot.json` | スナップショットの場所 |
+| `SNAPSHOT_MIN_CHUNKS` | 任意 | `190` | スナップショットに必要な最低件数（足りなければ起動を止める） |
+| `EMBEDDING_MODEL` | 任意 | `text-embedding-3-small` | Embeddingモデル（スナップショットと一致しないと起動を止める） |
+| `EMBEDDING_TIMEOUT` | 任意 | `10` | 質問のEmbeddingのタイムアウト（秒）。失敗時はキーワード検索だけで応答 |
+| `ALLERGY_WAIT_SECONDS` | 任意 | `30` | レポート生成がアレルギーの回答を待つ最大秒数 |
 
 ### アプリの起動
 
 ```bash
-python app.py
+flask --app wsgi run --port 5000
 # http://localhost:5000 を開く
 ```
+
+> 本番（Render）は `gunicorn wsgi:app ... --workers 1`（render.yaml）。
+> `python wsgi.py` では起動しません（wsgi.py は gunicorn・flask から読み込まれる入口だけを持つ）。
+
+### テスト
+
+```bash
+pytest -q
+```
+
+---
+
+## データの更新（運用者向け）
+
+料理データや Tool Selector の辞書を変えたら、次の順でスナップショットを作り直してデプロイします。
+
+```bash
+# 1. Notion の生データ（Git管理外）から元データを作る（190件未満なら止まる）
+python scripts/parse_notion_blocks.py --input ../langchain_study/notion_blocks --output data/source/dishes.json
+
+# 2. 辞書を変える場合は data/source/dictionary.json を編集する（INV_10）
+
+# 3. スナップショットを作る（OpenAI の Embedding を使う。.env に OPENAI_API_KEY が必要）
+#    検証に通らなければ書き出さない。秘密情報らしき文字列が入っていても止まる
+python scripts/build_snapshot.py
+
+# 4. テストを通して push（main への push で Render が自動デプロイ）
+pytest -q
+git add data/ && git commit -m "data: スナップショット更新" && git push
+```
+
+### 自己進化グラフ（ローカル道具）
+
+Neo4j を使う自己進化グラフ（agents/・レビュー画面）は本番では動かしません。
+使い方は [local_tools/README.md](local_tools/README.md) を参照してください。
 
 ---
 
@@ -178,25 +200,42 @@ python app.py
 
 ```
 hiroAkikoDy-watercress_cheff_ai/
-├── app.py                         # Flaskメインアプリ
+├── wsgi.py                        # gunicorn・flask の入口
+├── app/                           # Flaskアプリ本体
+│   ├── __init__.py                # アプリ生成・起動時にスナップショットを読み込む
+│   ├── rag.py                     # RAGチェーン・TYPE_1の絞り込み
+│   ├── snapshot.py                # スナップショットの読み込み・ハイブリッド検索
+│   ├── errors.py                  # 利用者向けの日本語エラー文
+│   ├── cache.py                   # レポートの状態・インタビュー回答
+│   └── routes/                    # chat.py・report.py
 ├── tool_selector.py               # Tool Selector（TYPE_0/TYPE_1/TYPE_3分類）
 ├── dialog_engine.py               # TYPE_3対話エンジン
 ├── persona_engine.py              # マルチペルソナ生成
 ├── interviewer_engine.py          # インタビュアーAI
 ├── templates/
 │   └── index.html                 # BtoC向けチャットUI
-├── requirements.txt               # 依存パッケージ
+├── data/
+│   ├── source/                    # dishes.json・dictionary.json（元データ）
+│   └── snapshot.json              # 生成物（料理・ベクトル・辞書）
+├── requirements.txt               # 本番の依存パッケージ
+├── requirements-local.txt         # ローカル道具の依存（neo4j など）
 ├── render.yaml                    # Renderデプロイ設定
-├── scripts/                       # Neo4jスキーマ管理スクリプト
-│   ├── init_evolution_schema.cypher  # 自己進化グラフ用スキーマ
-│   ├── run_cypher.py                 # Cypherファイル実行ユーティリティ
-│   └── verify_evolution_schema.py    # スキーマ確認スクリプト
+├── scripts/
+│   ├── parse_notion_blocks.py     # Notion生データ → dishes.json
+│   ├── build_snapshot.py          # dishes.json＋dictionary.json → snapshot.json
+│   ├── init_evolution_schema.cypher  # 自己進化グラフ用スキーマ（ローカル道具）
+│   ├── run_cypher.py                 # Cypherファイル実行（ローカル道具）
+│   └── verify_evolution_schema.py    # スキーマ確認（ローカル道具）
+├── local_tools/                   # ローカル道具（レビュー画面など）
+├── agents/                        # 自己進化グラフのエージェント（ローカル道具）
+├── tests/                         # pytest
+├── specs/                         # requirements.md・design.md・tasks.md
 ├── SECURITY.md                    # 脆弱性報告ポリシー
 ├── AGENTS.md                      # Kilo Code用プロジェクト説明書
 ├── docs/
 │   └── screenshots/               # スクリーンショット
 ├── work_reports/                  # 作業レポート
-└── langchain_study/               # 学習・実験スクリプト
+└── langchain_study/               # 学習・実験スクリプト（Neo4j を使う）
     ├── langchain_neo4j_setup.py   # クレソンデータ投入
     ├── langchain_neo4j_search.py  # ベクトル検索
     ├── langchain_neo4j_rag.py     # RAGチェーン
@@ -223,7 +262,7 @@ hiroAkikoDy-watercress_cheff_ai/
 
 ## 実装上の重要な知見
 
-本プロジェクトで発見したZ.ai・Neo4j固有の挙動です。
+本プロジェクトで発見したZ.ai固有の挙動などです。
 
 ### GLM-4.7の推論モード対策
 
@@ -245,25 +284,23 @@ answer = (
 )
 ```
 
-### Neo4j Aura Free固有の設定
+### 部品は「関数経由」で取る（値の from-import に注意）
 
 ```python
-# Aura FreeではDB名=ユーザー名
-db = Neo4jVector.from_existing_index(
-    ...
-    database=os.getenv("NEO4J_USERNAME"),  # 必須
-)
+# NG：import した瞬間の値（初期化前の None）を写し取るだけ → 後で初期化しても None のまま
+from app.rag import retriever
+
+# OK：使うたびに関数で取る
+from app import rag
+docs = rag.get_retriever().invoke(question)
 ```
 
-### Gunicornでスレッドを動かす
+### 外部DBが消えても止まらない構成
 
-```python
-# __main__の外（モジュールレベル）で起動する
-start_keepalive()  # Gunicornでも動く
-
-if __name__ == "__main__":
-    app.run()
-```
+2026-12-21、休止中の Neo4j Aura Free が削除され、再接続を繰り返す処理がメモリを使い続けて
+Render が1日1回落ちるようになりました。データが数百件規模なら、ベクトルごと1ファイルに同梱して
+起動時に読む方が単純で壊れにくい、という判断でスナップショット方式に移行しました
+（Neo4j 時代の知見は local_tools/README.md に残しています）。
 
 ---
 
@@ -271,7 +308,7 @@ if __name__ == "__main__":
 
 ```
 ✅ Phase 1:  Flask + Z.ai → Renderデプロイ
-✅ Phase 2:  Neo4j RAG + Hybrid Search → BtoC版本番公開
+✅ Phase 2:  Neo4j RAG + Hybrid Search → BtoC版本番公開（2026-12-24 スナップショットRAGへ移行）
 ✅ Phase 3:  Tool Selector（3ツール自動選択）
 ✅ Phase 4:  マルチペルソナ × 対話型絞り込み + 非同期レポート
 ⏳ Phase 5:  半自動営業ツール化
@@ -285,7 +322,7 @@ if __name__ == "__main__":
 
 ## 関連ドキュメント
 
-- [AGENTS.md](AGENTS.md) — 不変条件（INV_1〜INV_18）・技術スタック・コーディング規約
+- [AGENTS.md](AGENTS.md) — 不変条件（INV_1〜INV_19）・技術スタック・コーディング規約
 - [SECURITY.md](SECURITY.md) — 脆弱性報告ポリシー
 - [docs/screenshots/](docs/screenshots/) — スクリーンショット
 - [work_reports/](work_reports/) — 作業レポート
