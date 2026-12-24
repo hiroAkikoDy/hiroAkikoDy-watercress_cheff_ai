@@ -1,4 +1,7 @@
-import os, json, time, re
+import os
+import json
+import time
+import re
 from dotenv import load_dotenv
 from openai import OpenAI
 import sys
@@ -126,7 +129,7 @@ with open(output_path, "w", encoding="utf-8") as f:
     json.dump({"scenarios": results, "total": len(results)}, f,
               ensure_ascii=False, indent=2)
 
-print(f"\n=== 収集完了 ===")
+print("\n=== 収集完了 ===")
 print(f"総シナリオ数: {len(results)}")
 print(f"保存先: {output_path}")
 

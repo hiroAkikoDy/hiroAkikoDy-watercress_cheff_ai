@@ -1,4 +1,7 @@
-import os, json, time, re
+import os
+import json
+import time
+import re
 from dotenv import load_dotenv
 from openai import OpenAI
 import sys
@@ -113,7 +116,7 @@ for i, persona in enumerate(PERSONAS):
             print(f"  Q: {s['initial_question']}", flush=True)
             print(f"    → RAG: {s['rag_query']}", flush=True)
     else:
-        print(f"  スキップ: レスポンス解析失敗", flush=True)
+        print("  スキップ: レスポンス解析失敗", flush=True)
 
 output_path = os.path.join(os.path.dirname(__file__), "phase4_scenarios.json")
 with open(output_path, "w", encoding="utf-8") as f:
@@ -124,7 +127,7 @@ for s in all_scenarios:
     p = s["persona"]
     persona_counts[p] = persona_counts.get(p, 0) + 1
 
-print(f"\n=== 収集完了 ===")
+print("\n=== 収集完了 ===")
 print(f"総シナリオ数: {len(all_scenarios)}")
 for name, count in persona_counts.items():
     print(f"  {name}: {count}件")

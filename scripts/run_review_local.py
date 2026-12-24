@@ -14,8 +14,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dotenv import load_dotenv
 load_dotenv()
 
-from app import create_app
-from app.routes.review import bp
+# sys.path 設定と .env 読み込みの後に読む必要があるため E402 を許可する
+from app import create_app  # noqa: E402
+from app.routes.review import bp  # noqa: E402
 
 app = create_app()
 app.register_blueprint(bp)
