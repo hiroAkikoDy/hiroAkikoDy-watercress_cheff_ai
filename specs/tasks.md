@@ -303,3 +303,6 @@ Task boundary：
 | 日付 | 発見フェーズ | 変更内容 | 理由 |
 |---|---|---|---|
 | 2026-12-24 | 初版 | 作成 | /spec:feature Step 3 |
+| 2026-12-24 | 実装（T3） | T3：`load_keyword_patterns`・`get_type1_response` は**削除せず**、spaCyを使わない互換関数として残す。削除はT5で行う | 両関数は app/rag.py・app/routes/chat.py から使われており、T3で消すとT5マージまでの間 main のアプリが起動できなくなるため（古閑の全承認 2026-12-24 に基づき記録） |
+| 2026-12-24 | 実装（T3） | T3テスト8：「import後に spacy が sys.modules に無い」を**別プロセスでimportして**確認する形にする | 既存の test_units.py がテスト全体で spaCy のモックを sys.modules に入れており、同一プロセスでは判定できないため（意図は同じで、確認はより厳密） |
+| 2026-12-24 | 実装（T3） | T3：test_units.py 冒頭の spaCy モック（sys.modules への注入）を削除する | spaCy を使わなくなり不要。残すと「spaCyが無くても動く」ことを隠してしまうため |
