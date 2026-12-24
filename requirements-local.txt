@@ -1,0 +1,8 @@
+# ローカル道具（自己進化グラフ：agents/・local_tools/review.py・scripts/ の Neo4j 系）用の依存。
+# 本番（Render）では使わない。本番は外部DBに接続しない（INV_19）。
+#   pip install -r requirements-local.txt
+# ※ ローカル道具の Neo4j では、DB名＝ユーザー名（旧 INV_2 の注意）。local_tools/README.md 参照。
+-r requirements.txt
+neo4j==6.0.3
+langchain-neo4j==0.9.0
+flask-httpauth==4.8.0

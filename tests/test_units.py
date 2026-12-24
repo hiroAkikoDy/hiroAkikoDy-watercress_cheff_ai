@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 
 # T3（#23）：Tool Selector は spaCy を使わず、辞書キーワードの部分一致で分類する。
@@ -131,6 +131,8 @@ class TestReportCache:
 
 
 class TestChatSmoke:
+    # T5：起動時にスナップショットを読み込む方式になり、ルート内の初期化確認
+    # （ensure_rag_system_initialized）は無くなったため、そのモック指定だけを外した。assert は変えていない。
     def _make_app(self):
         from flask import Flask
         flask_app = Flask(__name__)
@@ -139,8 +141,7 @@ class TestChatSmoke:
         flask_app.register_blueprint(chat_bp)
         return flask_app
 
-    @patch("app.routes.chat.ensure_rag_system_initialized", return_value=True)
-    def test_chat_empty_message(self, mock_init):
+    def test_chat_empty_message(self):
         app = self._make_app()
         with app.test_client() as client:
             with client.session_transaction() as sess:
@@ -151,8 +152,7 @@ class TestChatSmoke:
             )
             assert resp.status_code == 400
 
-    @patch("app.routes.chat.ensure_rag_system_initialized", return_value=True)
-    def test_chat_message_too_long(self, mock_init):
+    def test_chat_message_too_long(self):
         app = self._make_app()
         with app.test_client() as client:
             with client.session_transaction() as sess:
@@ -163,8 +163,7 @@ class TestChatSmoke:
             )
             assert resp.status_code == 400
 
-    @patch("app.routes.chat.ensure_rag_system_initialized", return_value=True)
-    def test_chat_stream_empty(self, mock_init):
+    def test_chat_stream_empty(self):
         app = self._make_app()
         with app.test_client() as client:
             with client.session_transaction() as sess:

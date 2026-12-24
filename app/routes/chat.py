@@ -6,12 +6,10 @@ import uuid
 
 from flask import Blueprint, Response, jsonify, render_template, request, session
 
-from app.rag import (
-    retriever, ensure_rag_system_initialized, format_docs, rerank_by_final_score,
-)
-from tool_selector import (
-    classify, get_type0_response, get_type1_response,
-)
+# 部品は値で import せず、rag.get_retriever() などの関数経由で毎回取る（バグ①の修正）
+from app import rag
+from app.errors import error_response
+from tool_selector import classify, get_type0_response, match_type1
 from dialog_engine import (
     get_next_question, extract_condition,
     build_rag_query, get_current_question_key, is_complete,
@@ -23,30 +21,27 @@ chat_bp = Blueprint("chat", __name__)
 
 MAX_INPUT_LENGTH = 500
 
+SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+class RateLimitError(Exception):
+    """LLM のレート制限でリトライを使い切った（利用者には「混み合っています」と返す）"""
+
 
 @chat_bp.route("/")
 def index():
     session.clear()
     session["session_id"] = str(uuid.uuid4())
     session["messages"] = []
-    if not ensure_rag_system_initialized():
-        return (
-            "RAGシステムの初期化に失敗しました。環境変数とNeo4jインデックスをご確認ください。",
-            500,
-        )
+    # スナップショットは起動時に読み込み済み（読めなければ起動自体が止まる）ので、ここでの確認は不要
     return render_template("index.html")
 
 
 @chat_bp.route("/chat", methods=["POST"])
 def chat():
     try:
-        if not ensure_rag_system_initialized():
-            return (
-                jsonify({"error": "RAGシステムの初期化に失敗しました。"}),
-                500,
-            )
         data = request.json
-        user_message = data.get("message", "").strip()
+        user_message = (data.get("message", "") if data else "").strip()
 
         if not user_message:
             return jsonify({"error": "メッセージが空です"}), 400
@@ -69,10 +64,8 @@ def chat():
         for attempt in range(max_retries):
             try:
                 t0 = time.time()
-                source_docs = retriever.invoke(user_message)
-                source_docs = rerank_by_final_score(source_docs)
-                from app.rag import rag_chain as _chain
-                response = _chain.invoke(user_message)
+                source_docs = rag.get_retriever().invoke(user_message)
+                response = rag.get_chain().invoke(user_message)
                 elapsed = time.time() - t0
                 logger.info("LLM応答取得: %.2fs", elapsed)
 
@@ -99,11 +92,12 @@ def chat():
                     time.sleep(wait_time)
                 else:
                     if is_rate_limit:
-                        raise Exception("API レート制限に達しました。しばらく待ってから再度お試しください。")
+                        raise RateLimitError() from e
                     raise
 
         if not assistant_message:
-            raise ValueError("AIからの応答を取得できませんでした")
+            logger.error("/chat: LLMの応答が空でした")
+            return error_response("no_reply", 500)
 
         messages.append({"role": "assistant", "content": assistant_message})
         session["messages"] = messages
@@ -124,17 +118,18 @@ def chat():
             {"reply": assistant_message, "sources": sources, "message_count": len(messages)}
         )
 
-    except Exception as e:
-        logger.error("Error in /chat: %s", str(e))
-        return jsonify({"error": f"エラーが発生しました: {str(e)}"}), 500
+    except RateLimitError:
+        logger.exception("/chat: レート制限でリトライを使い切りました")
+        return error_response("rate_limit", 503)
+    except Exception:
+        # 例外の詳細はログにだけ残し、利用者には決まった文を返す（バグ⑦）
+        logger.exception("Error in /chat")
+        return error_response("internal", 500)
 
 
 @chat_bp.route("/chat_stream", methods=["POST"])
 def chat_stream():
     try:
-        if not ensure_rag_system_initialized():
-            return jsonify({"error": "RAGシステムの初期化に失敗しました。"}), 500
-
         data = request.json
         user_message = (data.get("message", "") if data else "").strip()
         if not user_message:
@@ -151,7 +146,7 @@ def chat_stream():
 
         messages.append({"role": "user", "content": user_message})
 
-        from app.rag import type0_map as _t0, type1_map as _t1
+        _t0, _t1 = rag.get_tool_maps()
         tool_type = classify(user_message, _t0, _t1)
         logger.info("Tool Selector: %s ← 「%s」", tool_type, user_message[:20])
 
@@ -162,102 +157,83 @@ def chat_stream():
             session.modified = True
             def generate_type0():
                 yield f"data: {response_text}\n\n"
-            return Response(
-                generate_type0(),
-                mimetype="text/event-stream",
-                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-            )
+            return Response(generate_type0(), mimetype="text/event-stream", headers=SSE_HEADERS)
 
         if tool_type == "TYPE_1":
-            from app.rag import db as _db
-            neo4j_driver = _db._driver
-            db_name = os.getenv("NEO4J_USERNAME")
-            type1_response = get_type1_response(
-                user_message, _t1, neo4j_driver, db_name
-            )
-            if type1_response:
+            # スナップショットのメタデータで絞り込む。0件なら下の TYPE_3 へ進む（バグ⑩：以前は None を返して500）
+            pattern = match_type1(user_message, _t1) or {}
+            texts = rag.find_type1_dishes(pattern)
+            logger.info("TYPE_1 %s → %d件", pattern.get("param"), len(texts))
+            if texts:
+                type1_response = rag.format_type1_response(pattern["param"], texts)
                 messages.append({"role": "assistant", "content": type1_response})
                 session["messages"] = messages
                 session.modified = True
                 def generate_type1():
                     for char in type1_response:
                         yield f"data: {char}\n\n"
-                return Response(
-                    generate_type1(),
-                    mimetype="text/event-stream",
-                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-                )
+                return Response(generate_type1(), mimetype="text/event-stream", headers=SSE_HEADERS)
 
-        if tool_type not in ("TYPE_0", "TYPE_1"):
-            dialog_conditions = session.get("dialog_conditions", {})
-            dialog_turn = session.get("dialog_turn", 0)
+        # ここに来るのは TYPE_3 と、TYPE_1 で0件だった場合（どちらも対話で条件を集める）
+        dialog_conditions = session.get("dialog_conditions", {})
+        dialog_turn = session.get("dialog_turn", 0)
 
-            current_key = get_current_question_key(dialog_conditions)
-            if current_key and dialog_turn > 0:
-                dialog_conditions[current_key] = extract_condition(
-                    current_key, user_message
-                )
-
-            dialog_turn += 1
-            session["dialog_conditions"] = dialog_conditions
-            session["dialog_turn"] = dialog_turn
-            session.modified = True
-
-            if not is_complete(dialog_conditions, dialog_turn):
-                next_q = get_next_question(dialog_conditions)
-                messages.append({"role": "assistant", "content": next_q})
-                session["messages"] = messages
-                session.modified = True
-
-                def generate_question():
-                    yield f"data: {next_q}\n\n"
-
-                return Response(
-                    generate_question(),
-                    mimetype="text/event-stream",
-                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-                )
-
-            rag_query = build_rag_query(dialog_conditions)
-            logger.info("TYPE_3 RAG検索クエリ: %s", rag_query)
-
-            session["dialog_conditions"] = dialog_conditions
-            session["dialog_turn"] = 0
-            session.modified = True
-
-            try:
-                from app.rag import retriever as _retriever
-                source_docs = _retriever.invoke(rag_query)
-                source_docs = rerank_by_final_score(source_docs)
-                rag_context = format_docs(source_docs)
-            except Exception as e:
-                logger.error("TYPE_3 RAG検索エラー: %s", e)
-                rag_context = "（データ取得に失敗しました）"
-
-            conditions_json = json.dumps(
-                {"rag_context": rag_context, "conditions": dialog_conditions},
-                ensure_ascii=False
+        current_key = get_current_question_key(dialog_conditions)
+        if current_key and dialog_turn > 0:
+            dialog_conditions[current_key] = extract_condition(
+                current_key, user_message
             )
 
-            session["pending_report"] = {
-                "rag_context": rag_context,
-                "conditions": dialog_conditions,
-            }
+        dialog_turn += 1
+        session["dialog_conditions"] = dialog_conditions
+        session["dialog_turn"] = dialog_turn
+        session.modified = True
+
+        if not is_complete(dialog_conditions, dialog_turn):
+            next_q = get_next_question(dialog_conditions)
+            messages.append({"role": "assistant", "content": next_q})
+            session["messages"] = messages
             session.modified = True
 
-            def generate_report_start():
-                yield "data: __START_REPORT__\n\n"
-                yield f"data: {conditions_json}\n\n"
+            def generate_question():
+                yield f"data: {next_q}\n\n"
 
-            return Response(
-                generate_report_start(),
-                mimetype="text/event-stream",
-                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-            )
+            return Response(generate_question(), mimetype="text/event-stream", headers=SSE_HEADERS)
 
-    except Exception as e:
-        logger.error("Error in /chat_stream: %s", str(e))
-        return jsonify({"error": f"エラーが発生しました: {str(e)}"}), 500
+        rag_query = build_rag_query(dialog_conditions)
+        logger.info("TYPE_3 RAG検索クエリ: %s", rag_query)
+
+        session["dialog_conditions"] = dialog_conditions
+        session["dialog_turn"] = 0
+        session.modified = True
+
+        try:
+            source_docs = rag.get_retriever().invoke(rag_query)
+            rag_context = rag.format_docs(source_docs)
+        except Exception:
+            logger.exception("TYPE_3 RAG検索エラー")
+            rag_context = "（データ取得に失敗しました）"
+
+        conditions_json = json.dumps(
+            {"rag_context": rag_context, "conditions": dialog_conditions},
+            ensure_ascii=False
+        )
+
+        session["pending_report"] = {
+            "rag_context": rag_context,
+            "conditions": dialog_conditions,
+        }
+        session.modified = True
+
+        def generate_report_start():
+            yield "data: __START_REPORT__\n\n"
+            yield f"data: {conditions_json}\n\n"
+
+        return Response(generate_report_start(), mimetype="text/event-stream", headers=SSE_HEADERS)
+
+    except Exception:
+        logger.exception("Error in /chat_stream")
+        return error_response("internal", 500)
 
 
 @chat_bp.route("/reset", methods=["POST"])

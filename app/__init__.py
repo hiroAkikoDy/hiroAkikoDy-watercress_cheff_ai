@@ -64,8 +64,8 @@ def create_app():
 app = create_app()
 
 # app インスタンス生成後に初期化処理を読み込むため E402 を許可する（循環importの回避）
-from app.rag import ensure_rag_system_initialized  # noqa: E402
-from app.keepalive import start_keepalive  # noqa: E402
+from app import rag  # noqa: E402
 
-ensure_rag_system_initialized()
-start_keepalive()
+# 起動時にスナップショットを1回だけ読み込む（G2.1・AC8）。
+# 壊れていれば例外で起動を止める（fail fast）。外部DBに接続しないので keepalive は無い（INV_5 廃止）。
+rag.initialize()
