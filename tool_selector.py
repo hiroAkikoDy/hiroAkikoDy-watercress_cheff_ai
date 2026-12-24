@@ -1,6 +1,4 @@
-import os
 import spacy
-from neo4j import GraphDatabase
 from typing import Literal
 
 try:

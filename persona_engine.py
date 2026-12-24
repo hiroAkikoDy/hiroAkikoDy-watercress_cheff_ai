@@ -65,7 +65,7 @@ def generate_persona_stream(persona: dict, context: str):
                 print(f"ペルソナ生成リトライ {attempt+1}/{max_retries}: {e}")
                 time.sleep(wait)
             else:
-                yield f"（コメントの取得に失敗しました。もう一度お試しください）"
+                yield "（コメントの取得に失敗しました。もう一度お試しください）"
                 print(f"ペルソナ生成失敗: {persona['id']} - 最大リトライ到達")
 
 

@@ -1,4 +1,9 @@
-import os, csv, json, time, re
+import os
+import csv
+import json
+from collections import Counter
+import time
+import re
 from dotenv import load_dotenv
 from openai import OpenAI
 import sys
@@ -105,7 +110,7 @@ for i, persona in enumerate(PERSONAS):
             results.append(q)
             print(f"  [{q['type']}] {q['text']}", flush=True)
     else:
-        print(f"  スキップ: レスポンス解析失敗", flush=True)
+        print("  スキップ: レスポンス解析失敗", flush=True)
 
 output_path = "phase3b_scenarios_kilo.csv"
 with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
@@ -120,9 +125,8 @@ with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
             "keywords": "|".join(r.get("keywords", [])),
         })
 
-from collections import Counter
 type_counts = Counter(r["type"] for r in results)
-print(f"\n=== 収集完了 ===")
+print("\n=== 収集完了 ===")
 print(f"総質問数: {len(results)}")
 print(f"TYPE_0（定型）: {type_counts.get('TYPE_0', 0)}")
 print(f"TYPE_1（構造化）: {type_counts.get('TYPE_1', 0)}")

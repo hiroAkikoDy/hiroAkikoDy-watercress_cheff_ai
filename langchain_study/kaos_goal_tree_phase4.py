@@ -4,7 +4,8 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import matplotlib.font_manager as fm
-import os, sys
+import os
+import sys
 
 sys.stdout.reconfigure(encoding='utf-8')
 
