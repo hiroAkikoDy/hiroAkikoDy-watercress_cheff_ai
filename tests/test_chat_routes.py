@@ -131,6 +131,9 @@ def test_report_failure_does_not_leak_exception(client, monkeypatch):
         yield  # ジェネレーターにするため（実行されない）
 
     monkeypatch.setattr(report_module, "generate_multi_persona_report", _boom)
+    # T7：生成はアレルギーの回答を締切まで待ってから始まるので、テストでは締切を短くする
+    monkeypatch.setenv("ALLERGY_WAIT_SECONDS", "0.1")
+    monkeypatch.setenv("ALLERGY_POLL_INTERVAL", "0.01")
 
     with client.session_transaction() as sess:
         sess["pending_report"] = {"rag_context": "", "conditions": {}}
