@@ -1,62 +1,40 @@
-import sys
 from unittest.mock import MagicMock, patch
 
 
-
-# spacyがない環境でもtool_selectorテストを動かすためモック
-_spacy_mock = MagicMock()
-_doc_mock = MagicMock()
-_doc_mock.__iter__ = MagicMock(return_value=iter([]))
-_spacy_mock.load.return_value = _doc_mock
-sys.modules.setdefault("spacy", _spacy_mock)
-
-
+# T3（#23）：Tool Selector は spaCy を使わず、辞書キーワードの部分一致で分類する。
+# 以前は spaCy の形態素解析（nlp）をモックしていたが、不要になったので外した。
+# 期待する分類結果は以前と同じ（TYPE_2 は INV_14 に沿って TYPE_3 に読み替え）。
 class TestToolSelector:
-    def _make_tokens(self, text):
-        token = MagicMock()
-        token.text = text
-        token.lemma_ = text
-        return [token]
-
     def test_classify_type0_greeting(self):
-        with patch("tool_selector.nlp") as mock_nlp:
-            mock_nlp.return_value = self._make_tokens("こんにちは")
-            from tool_selector import classify
-            type0_map = {"こんにちは": "挨拶応答"}
-            type1_map = {}
-            result = classify("こんにちは！", type0_map, type1_map)
-            assert result == "TYPE_0"
+        from tool_selector import classify
+        type0_map = {"こんにちは": "挨拶応答"}
+        type1_map = {}
+        result = classify("こんにちは！", type0_map, type1_map)
+        assert result == "TYPE_0"
 
     def test_classify_type1_keyword(self):
-        with patch("tool_selector.nlp") as mock_nlp:
-            mock_nlp.return_value = self._make_tokens("熊本")
-            from tool_selector import classify
-            type0_map = {}
-            type1_map = {"熊本": {"node_type": "Region", "param": "熊本"}}
-            result = classify("熊本のクレソン料理", type0_map, type1_map)
-            assert result == "TYPE_1"
+        from tool_selector import classify
+        type0_map = {}
+        type1_map = {"熊本": {"node_type": "Region", "param": "熊本"}}
+        result = classify("熊本のクレソン料理", type0_map, type1_map)
+        assert result == "TYPE_1"
 
-    def test_classify_type2_fallback(self):
-        with patch("tool_selector.nlp") as mock_nlp:
-            mock_nlp.return_value = []
-            from tool_selector import classify
-            result = classify("クレソンパスタ", {}, {})
-            assert result == "TYPE_2"
+    def test_classify_type3_fallback(self):
+        # INV_9・INV_11・INV_14：キーワードが無い質問は TYPE_3（対話）に落とす
+        from tool_selector import classify
+        result = classify("クレソンパスタ", {}, {})
+        assert result == "TYPE_3"
 
     def test_get_type0_response_known(self):
-        with patch("tool_selector.nlp") as mock_nlp:
-            mock_nlp.return_value = self._make_tokens("ありがとう")
-            from tool_selector import get_type0_response
-            type0_map = {"ありがとう": "どういたしまして！🌿"}
-            result = get_type0_response("ありがとう", type0_map)
-            assert "どういたしまして" in result
+        from tool_selector import get_type0_response
+        type0_map = {"ありがとう": "どういたしまして！🌿"}
+        result = get_type0_response("ありがとう", type0_map)
+        assert "どういたしまして" in result
 
     def test_get_type0_response_unknown(self):
-        with patch("tool_selector.nlp") as mock_nlp:
-            mock_nlp.return_value = self._make_tokens("何か")
-            from tool_selector import get_type0_response
-            result = get_type0_response("何か変な言葉", {})
-            assert "クレソン" in result
+        from tool_selector import get_type0_response
+        result = get_type0_response("何か変な言葉", {})
+        assert "クレソン" in result
 
 
 class TestDialogEngine:
