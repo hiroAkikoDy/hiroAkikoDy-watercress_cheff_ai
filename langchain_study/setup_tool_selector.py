@@ -1,9 +1,10 @@
 import os
 import sys
-sys.stdout.reconfigure(encoding='utf-8')
 
 from dotenv import load_dotenv
 from neo4j import GraphDatabase
+
+sys.stdout.reconfigure(encoding='utf-8')
 
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', 'watercress_cheff_ai', '.env'))
 

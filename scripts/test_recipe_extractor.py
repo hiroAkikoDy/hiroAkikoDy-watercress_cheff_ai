@@ -7,8 +7,9 @@ import sys
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from agents.base import get_driver, DB_NAME
-from agents import recipe_extractor
+# sys.path 設定の後に読む必要があるため E402 を許可する
+from agents.base import get_driver, DB_NAME  # noqa: E402
+from agents import recipe_extractor  # noqa: E402
 
 DUMMY_CHUNK = {
     "chunk_id": "test-chunk-001",
@@ -51,7 +52,7 @@ def test():
         if result:
             s = dict(result["s"])
             payload = json.loads(s.get("payload", "{}"))
-            print(f"\n✅ StagedChange 作成成功")
+            print("\n✅ StagedChange 作成成功")
             print(f"   id:         {s['id'][:8]}...")
             print(f"   agent:      {s['agent']}")
             print(f"   action:     {s['action']}")
@@ -64,7 +65,7 @@ def test():
             "MATCH (s:StagedChange {id: $id}) DELETE s",
             id=staged_id,
         )
-        print(f"\n🧹 テストノードを削除しました")
+        print("\n🧹 テストノードを削除しました")
 
     driver.close()
     print("\n🎉 Step 1 動作確認 OK")

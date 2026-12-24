@@ -13,7 +13,7 @@ import time
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from agents.base import ask_llm_openai, get_driver, parse_json_response, stage, DB_NAME
+from agents.base import ask_llm_openai, get_driver, parse_json_response, stage, DB_NAME  # noqa: E402  # sys.path設定の後に読む
 
 SYSTEM_PROMPT = """あなたはレシピ構造化エディタです。
 以下のクレソン料理テキストから、指定スキーマに沿ってJSONを抽出してください。

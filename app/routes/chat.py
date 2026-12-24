@@ -7,8 +7,7 @@ import uuid
 from flask import Blueprint, Response, jsonify, render_template, request, session
 
 from app.rag import (
-    db, retriever, rag_chain, type0_map, type1_map,
-    ensure_rag_system_initialized, format_docs, rerank_by_final_score,
+    retriever, ensure_rag_system_initialized, format_docs, rerank_by_final_score,
 )
 from tool_selector import (
     classify, get_type0_response, get_type1_response,
@@ -72,7 +71,6 @@ def chat():
                 t0 = time.time()
                 source_docs = retriever.invoke(user_message)
                 source_docs = rerank_by_final_score(source_docs)
-                context_str = format_docs(source_docs)
                 from app.rag import rag_chain as _chain
                 response = _chain.invoke(user_message)
                 elapsed = time.time() - t0
